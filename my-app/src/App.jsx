@@ -29,9 +29,66 @@ const formatMonthHeading = (isoDate) =>
     year: "numeric",
   });
 
-function TransactionsTable({ transactions, role }) {
+const MONTH_ORDER = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+function normalizeTransactions(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(
+      (t) =>
+        t &&
+        typeof t.date === "string" &&
+        typeof t.category === "string" &&
+        (t.type === "income" || t.type === "expense")
+    )
+    .map((t, i) => ({
+      id: typeof t.id === "number" ? t.id : Date.now() + i,
+      date: t.date,
+      category: String(t.category),
+      type: t.type,
+      amount:
+        typeof t.amount === "number" && !Number.isNaN(t.amount)
+          ? t.amount
+          : Number(t.amount) || 0,
+    }));
+}
+
+function emptyTransactionForm() {
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    amount: "",
+    category: "",
+    type: "expense",
+    date: today,
+  };
+}
+
+function TransactionsTable({ transactions, role, onAddTransaction }) {
   const [search, setSearch] = useState("");
   const [selectedMonth, setSelectedMonth] = useState("All");
+  const [modalOpen, setModalOpen] = useState(false);
+  const [form, setForm] = useState(emptyTransactionForm);
+  const [saveBanner, setSaveBanner] = useState(false);
+
+  const isAdmin = role === "admin";
+
+  const monthFilterOptions = useMemo(() => {
+    const present = new Set(transactions.map((t) => getMonth(t.date)));
+    return MONTH_ORDER.filter((m) => present.has(m));
+  }, [transactions]);
 
   const filteredTransactions = useMemo(() => {
     return transactions.filter((t) => {
@@ -59,11 +116,80 @@ function TransactionsTable({ transactions, role }) {
     b.localeCompare(a)
   );
 
+  const rawAmountNum = Number(String(form.amount).trim());
+  const amountValid =
+    String(form.amount).trim() !== "" &&
+    Number.isFinite(rawAmountNum) &&
+    rawAmountNum > 0;
+  const formValid =
+    amountValid &&
+    form.category.trim() !== "" &&
+    form.date.trim() !== "" &&
+    (form.type === "income" || form.type === "expense");
+
+  function resetForm() {
+    setForm(emptyTransactionForm());
+  }
+
+  function handleSubmitAdd(e) {
+    e.preventDefault();
+    if (!isAdmin || !formValid) return;
+
+    const signedAmount =
+      form.type === "expense"
+        ? -Math.abs(rawAmountNum)
+        : Math.abs(rawAmountNum);
+
+    onAddTransaction({
+      id: Date.now(),
+      date: form.date,
+      category: form.category.trim(),
+      type: form.type,
+      amount: signedAmount,
+    });
+
+    setModalOpen(false);
+    resetForm();
+    setSaveBanner(true);
+  }
+
+  useEffect(() => {
+    if (!saveBanner) return undefined;
+    const t = window.setTimeout(() => setSaveBanner(false), 2200);
+    return () => window.clearTimeout(t);
+  }, [saveBanner]);
+
   return (
     <div className="mx-auto mt-8 max-w-4xl rounded-2xl border border-gray-200 bg-white/70 p-6 shadow-lg backdrop-blur-md transition-all duration-300 hover:shadow-2xl dark:border-gray-700 dark:bg-gray-800/70">
-      <h2 className="mb-4 text-xl font-semibold text-gray-900 dark:text-white">
-        Transactions
-      </h2>
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
+            Transactions
+          </h2>
+          {saveBanner && (
+            <p
+              className="mt-2 text-sm font-medium text-emerald-600 dark:text-emerald-400"
+              role="status"
+              aria-live="polite"
+            >
+              Transaction added.
+            </p>
+          )}
+        </div>
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => setModalOpen(true)}
+            className="inline-flex w-full shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-indigo-500 to-purple-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md transition-all duration-300 hover:from-indigo-600 hover:to-purple-600 hover:shadow-lg sm:w-auto"
+          >
+            Add Transaction
+          </button>
+        ) : (
+          <p className="text-sm text-gray-500 dark:text-gray-400 sm:pt-1">
+            Read-only access
+          </p>
+        )}
+      </div>
 
       <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
         <input
@@ -79,10 +205,11 @@ function TransactionsTable({ transactions, role }) {
           className="rounded-xl border border-gray-300 bg-white/90 px-4 py-2.5 text-sm text-gray-900 shadow-sm outline-none transition-all duration-300 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 dark:border-gray-600 dark:bg-gray-900 dark:text-white"
         >
           <option value="All">All</option>
-          <option value="Jan">Jan</option>
-          <option value="Feb">Feb</option>
-          <option value="Mar">Mar</option>
-          <option value="Apr">Apr</option>
+          {monthFilterOptions.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
         </select>
       </div>
 
@@ -138,6 +265,121 @@ function TransactionsTable({ transactions, role }) {
             </div>
           </div>
         ))
+      )}
+
+      {modalOpen && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-tx-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-6 shadow-2xl dark:border-gray-700 dark:bg-gray-900">
+            <h3
+              id="add-tx-title"
+              className="text-lg font-semibold text-gray-900 dark:text-white"
+            >
+              Add Transaction
+            </h3>
+            <form onSubmit={handleSubmitAdd} className="mt-4 space-y-4">
+              <div>
+                <label
+                  htmlFor="tx-amount"
+                  className="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400"
+                >
+                  Amount (₹)
+                </label>
+                <input
+                  id="tx-amount"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  value={form.amount}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, amount: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+                  required
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="tx-category"
+                  className="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400"
+                >
+                  Category
+                </label>
+                <input
+                  id="tx-category"
+                  type="text"
+                  value={form.category}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, category: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+                  required
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="tx-type"
+                  className="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400"
+                >
+                  Type
+                </label>
+                <select
+                  id="tx-type"
+                  value={form.type}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, type: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+                >
+                  <option value="income">Income</option>
+                  <option value="expense">Expense</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="tx-date"
+                  className="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400"
+                >
+                  Date
+                </label>
+                <input
+                  id="tx-date"
+                  type="date"
+                  value={form.date}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, date: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+                  required
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalOpen(false);
+                    resetForm();
+                  }}
+                  className="rounded-xl border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!formValid}
+                  className="rounded-xl bg-gradient-to-r from-indigo-500 to-purple-500 px-4 py-2 text-sm font-semibold text-white shadow-md transition-all duration-300 hover:from-indigo-600 hover:to-purple-600 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:from-indigo-500 disabled:hover:to-purple-500"
+                >
+                  Add
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -195,9 +437,21 @@ function Insights({ transactions }) {
   );
 }
 
-function EnhancedMainContent({ activePage, transactions, role, darkMode }) {
+function EnhancedMainContent({
+  activePage,
+  transactions,
+  role,
+  darkMode,
+  onAddTransaction,
+}) {
   if (activePage === "transactions") {
-    return <TransactionsTable transactions={transactions} role={role} />;
+    return (
+      <TransactionsTable
+        transactions={transactions}
+        role={role}
+        onAddTransaction={onAddTransaction}
+      />
+    );
   }
   if (activePage === "insights") {
     return <Insights transactions={transactions} />;
@@ -209,7 +463,24 @@ function App() {
   const [activePage, setActivePage] = useState("dashboard");
   const [role, setRole] = useState("viewer");
   const [darkMode, setDarkMode] = useState(false);
-  const [transactions] = useState(DEFAULT_TRANSACTIONS);
+  const [transactions, setTransactions] = useState(() => {
+    try {
+      const raw = localStorage.getItem(TRANSACTIONS_STORAGE_KEY);
+      if (!raw) return DEFAULT_TRANSACTIONS;
+      const parsed = JSON.parse(raw);
+      const normalized = normalizeTransactions(parsed);
+      return normalized.length > 0 ? normalized : DEFAULT_TRANSACTIONS;
+    } catch {
+      return DEFAULT_TRANSACTIONS;
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem(
+      TRANSACTIONS_STORAGE_KEY,
+      JSON.stringify(transactions)
+    );
+  }, [transactions]);
 
   const pageTitle =
     NAV_ITEMS.find((i) => i.id === activePage)?.label ?? "";
@@ -232,6 +503,9 @@ function App() {
           transactions={transactions}
           role={role}
           darkMode={darkMode}
+          onAddTransaction={(newTransaction) =>
+            setTransactions((prev) => [...prev, newTransaction])
+          }
         />
       </div>
     </div>
